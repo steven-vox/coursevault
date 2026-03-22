@@ -2,16 +2,19 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"google.golang.org/api/idtoken"
 )
 
-// GoogleClaims represents the verified claims from a Google ID token.
+const googleUserInfoURL = "https://www.googleapis.com/oauth2/v3/userinfo"
+
+// GoogleClaims represents the verified claims from Google.
 type GoogleClaims struct {
-	Subject   string // Google user ID
+	Subject   string // Google user ID ("sub")
 	Email     string
 	Name      string
 	AvatarURL string
@@ -33,28 +36,49 @@ func NewAuth(googleClientID, jwtSecret string, jwtExpiry time.Duration) *Auth {
 	}
 }
 
-// VerifyGoogleToken validates a Google ID token and returns the claims.
-func (a *Auth) VerifyGoogleToken(ctx context.Context, idToken string) (*GoogleClaims, error) {
-	payload, err := idtoken.Validate(ctx, idToken, a.googleClientID)
+// googleUserInfoResponse is the JSON from Google's userinfo endpoint.
+type googleUserInfoResponse struct {
+	Sub           string `json:"sub"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture"`
+}
+
+// VerifyGoogleToken validates a Google access token by calling the userinfo endpoint.
+// This works with both ID tokens and access tokens from the GIS token client.
+func (a *Auth) VerifyGoogleToken(ctx context.Context, accessToken string) (*GoogleClaims, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, googleUserInfoURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("invalid google id token: %w", err)
+		return nil, fmt.Errorf("create userinfo request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("call google userinfo: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("google userinfo returned status %d", resp.StatusCode)
 	}
 
-	claims := &GoogleClaims{
-		Subject: payload.Subject,
+	var info googleUserInfoResponse
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return nil, fmt.Errorf("decode google userinfo: %w", err)
 	}
 
-	if email, ok := payload.Claims["email"].(string); ok {
-		claims.Email = email
-	}
-	if name, ok := payload.Claims["name"].(string); ok {
-		claims.Name = name
-	}
-	if picture, ok := payload.Claims["picture"].(string); ok {
-		claims.AvatarURL = picture
+	if info.Sub == "" || info.Email == "" {
+		return nil, fmt.Errorf("google userinfo missing sub or email")
 	}
 
-	return claims, nil
+	return &GoogleClaims{
+		Subject:   info.Sub,
+		Email:     info.Email,
+		Name:      info.Name,
+		AvatarURL: info.Picture,
+	}, nil
 }
 
 // AppClaims are the claims embedded in the app's JWT.

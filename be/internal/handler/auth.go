@@ -30,8 +30,8 @@ func (h *AuthHandler) GoogleAuth(c *gin.Context) {
 		return
 	}
 
-	// 1. Verify the Google ID token
-	claims, err := h.auth.VerifyGoogleToken(c.Request.Context(), req.IDToken)
+	// 1. Verify the Google access token via userinfo
+	claims, err := h.auth.VerifyGoogleToken(c.Request.Context(), req.AccessToken)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{Error: "invalid google token"})
 		return
