@@ -24,7 +24,7 @@ This file gives AI coding agents the full context needed to work on this project
                     └──────────────┘
 ```
 
-- **Frontend (`fe/`)** is vanilla HTML/CSS/JS. No framework, no build step, no node_modules.
+- **Frontend (`fe/`)** is Vite + React (JavaScript). Built to static files, served by nginx.
 - **Backend (`be/`)** is Go 1.22 with the Gin web framework. Clean architecture with `internal/` packages.
 - **Database** is PostgreSQL 16 for persistent user data.
 - **Cache** is Redis 7 for Drive folder structure (TTL 1 hour).
@@ -170,9 +170,6 @@ Key indexes: `(user_id, drive_file_id)` on progress, notes, bookmarks for fast l
 
 ## What NOT to Do
 
-- **Don't add a JS framework** — this is intentionally vanilla HTML/JS
-- **Don't import domain models in handlers** — use DTOs for request/response serialization
-- **Don't return unwrapped errors** — always use `fmt.Errorf("context: %w", err)`
 - **Don't proxy video streams** through the backend — use Drive embed URLs
 - **Don't store Drive folder structures in PostgreSQL** — they belong in Redis cache
 - **Don't use localStorage** for tokens — keep JWT in memory only
