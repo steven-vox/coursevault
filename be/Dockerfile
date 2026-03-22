@@ -1,14 +1,20 @@
 # Build stage
-FROM golang:1.22-alpine AS builder
+# Step 1: Modules caching
+FROM golang:1.26-alpine3.23 AS modules
 
-RUN apk add --no-cache git
+COPY go.mod go.sum /modules/
 
-WORKDIR /build
+WORKDIR /modules
 
-COPY go.mod go.sum ./
 RUN go mod download
 
-COPY . .
+# Step 2: Builder
+FROM golang:1.26-alpine3.23 AS builder
+
+COPY --from=modules /go/pkg /go/pkg
+COPY . /app
+WORKDIR /app
+
 RUN CGO_ENABLED=0 GOOS=linux go build -o /build/server ./cmd/server
 
 # Runtime stage
@@ -19,7 +25,7 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /app
 
 COPY --from=builder /build/server .
-COPY --from=builder /build/migrations ./migrations
+COPY --from=builder /app/migrations ./migrations
 
 EXPOSE 8080
 

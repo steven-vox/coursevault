@@ -32,14 +32,23 @@ func (d *Drive) driveService(ctx context.Context, accessToken string) (*drive.Se
 	return srv, nil
 }
 
-// cacheKey builds the Redis key for Drive folder caching.
-func cacheKey(accountID, folderID string) string {
-	return fmt.Sprintf("drive:folders:%s:%s", accountID, folderID)
+// Cache key builders — separate namespaces to prevent collision
+// when a virtual section reuses the course folder ID.
+func coursesCacheKey(accountID string) string {
+	return fmt.Sprintf("drive:courses:%s", accountID)
+}
+
+func sectionsCacheKey(accountID, courseID string) string {
+	return fmt.Sprintf("drive:sections:%s:%s", accountID, courseID)
+}
+
+func lessonsCacheKey(accountID, sectionID string) string {
+	return fmt.Sprintf("drive:lessons:%s:%s", accountID, sectionID)
 }
 
 // ListCourses returns the top-level folders in the user's Drive (= courses).
 func (d *Drive) ListCourses(ctx context.Context, accessToken, accountID string) ([]domain.Course, error) {
-	key := cacheKey(accountID, "root")
+	key := coursesCacheKey(accountID)
 
 	// Check cache first
 	if cached, err := d.cache.Get(ctx, key); err == nil && cached != nil {
@@ -92,8 +101,10 @@ func (d *Drive) ListCourses(ctx context.Context, accessToken, accountID string) 
 }
 
 // ListSections returns the subfolders inside a course folder (= sections).
+// If the course has no subfolders but contains video files directly,
+// a virtual "All Lessons" section is returned pointing to the course folder.
 func (d *Drive) ListSections(ctx context.Context, accessToken, accountID, courseID string) ([]domain.Section, error) {
-	key := cacheKey(accountID, courseID)
+	key := sectionsCacheKey(accountID, courseID)
 
 	if cached, err := d.cache.Get(ctx, key); err == nil && cached != nil {
 		var sections []domain.Section
@@ -138,14 +149,42 @@ func (d *Drive) ListSections(ctx context.Context, accessToken, accountID, course
 		}
 	}
 
+	// Always check if there are videos directly in the course folder.
+	// If so, prepend a virtual "All Lessons" section so they're accessible.
+	hasVideos, err := d.folderHasVideos(ctx, srv, courseID)
+	if err != nil {
+		return nil, err
+	}
+	if hasVideos {
+		allLessons := domain.Section{
+			ID:       courseID,
+			Name:     "All Lessons",
+			CourseID: courseID,
+		}
+		sections = append([]domain.Section{allLessons}, sections...)
+	}
+
 	_ = d.cache.Set(ctx, key, sections)
 
 	return sections, nil
 }
 
+// folderHasVideos checks if a folder contains at least one video file.
+func (d *Drive) folderHasVideos(ctx context.Context, srv *drive.Service, folderID string) (bool, error) {
+	res, err := srv.Files.List().
+		Q(fmt.Sprintf("'%s' in parents AND mimeType contains 'video/' AND trashed = false", folderID)).
+		Fields("files(id)").
+		PageSize(1).
+		Do()
+	if err != nil {
+		return false, fmt.Errorf("check for videos in folder %q: %w", folderID, err)
+	}
+	return len(res.Files) > 0, nil
+}
+
 // ListLessons returns the video files inside a section folder (= lessons).
 func (d *Drive) ListLessons(ctx context.Context, accessToken, accountID, sectionID string) ([]domain.Lesson, error) {
-	key := cacheKey(accountID, sectionID)
+	key := lessonsCacheKey(accountID, sectionID)
 
 	if cached, err := d.cache.Get(ctx, key); err == nil && cached != nil {
 		var lessons []domain.Lesson
@@ -202,5 +241,5 @@ func (d *Drive) ListLessons(ctx context.Context, accessToken, accountID, section
 
 // EmbedURL returns the Google Drive embed URL for a file.
 func EmbedURL(fileID string) string {
-	return fmt.Sprintf("https://drive.google.com/file/d/%s/preview", fileID)
+	return fmt.Sprintf("https://drive.google.com/file/d/%s", fileID)
 }
