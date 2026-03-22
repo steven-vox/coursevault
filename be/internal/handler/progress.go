@@ -65,3 +65,22 @@ func (h *ProgressHandler) UpdateProgress(c *gin.Context) {
 		Completed:       progress.Completed,
 	})
 }
+
+// GetBatchProgress returns completion status for multiple lessons.
+// POST /api/progress/batch
+func (h *ProgressHandler) GetBatchProgress(c *gin.Context) {
+	userID := c.GetString("userID")
+	var req BatchProgressRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
+		return
+	}
+
+	progress, err := h.repo.GetBatchProgress(userID, req.FileIDs)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to get progress"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"progress": progress})
+}

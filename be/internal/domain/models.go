@@ -32,12 +32,21 @@ type GoogleAccount struct {
 	User User `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
-// Course represents a top-level folder in the user's Google Drive.
-// Not stored in DB — comes from Drive API, cached in Redis.
+// Course represents a user-managed course, stored in PostgreSQL.
+// Each course links to a Google account and a specific Drive folder.
 type Course struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	AccountID string `json:"account_id"`
+	ID            string    `gorm:"type:uuid;primaryKey;default:uuid_generate_v4()" json:"id"`
+	UserID        string    `gorm:"type:uuid;not null;index" json:"user_id"`
+	AccountID     string    `gorm:"type:uuid;not null" json:"account_id"`
+	DriveFolderID string    `gorm:"not null" json:"drive_folder_id"`
+	Name          string    `gorm:"not null" json:"name"`
+	Description   string    `gorm:"not null;default:''" json:"description"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+
+	// Associations
+	User    User          `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"-"`
+	Account GoogleAccount `gorm:"foreignKey:AccountID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
 // Section represents a subfolder inside a course folder.

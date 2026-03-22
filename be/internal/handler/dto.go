@@ -34,6 +34,33 @@ type AccountResponse struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// ---------- Course DTOs ----------
+
+// CreateCourseRequest is the request body for POST /api/courses.
+type CreateCourseRequest struct {
+	AccountID     string `json:"account_id" binding:"required"`
+	DriveFolderID string `json:"drive_folder_id" binding:"required"`
+	Name          string `json:"name" binding:"required"`
+	Description   string `json:"description"`
+}
+
+// UpdateCourseRequest is the request body for PUT /api/courses/:id.
+type UpdateCourseRequest struct {
+	Name        string `json:"name" binding:"required"`
+	Description string `json:"description"`
+}
+
+// CourseResponse is the response for course endpoints.
+type CourseResponse struct {
+	ID            string    `json:"id"`
+	AccountID     string    `json:"account_id"`
+	AccountEmail  string    `json:"account_email"`
+	DriveFolderID string    `json:"drive_folder_id"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
 // ---------- Progress DTOs ----------
 
 // UpdateProgressRequest is the request body for PUT /api/progress/:lessonId.
@@ -48,6 +75,18 @@ type ProgressResponse struct {
 	DriveFileID     string `json:"drive_file_id"`
 	PositionSeconds int    `json:"position_seconds"`
 	Completed       bool   `json:"completed"`
+}
+
+// BatchProgressRequest is the request body for POST /api/progress/batch.
+type BatchProgressRequest struct {
+	FileIDs []string `json:"file_ids" binding:"required"`
+}
+
+// CourseStatsResponse is the response for GET /api/courses/:id/stats.
+type CourseStatsResponse struct {
+	Total     int `json:"total"`
+	Completed int `json:"completed"`
+	Percent   int `json:"percent"`
 }
 
 // ---------- Note DTOs ----------

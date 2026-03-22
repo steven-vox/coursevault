@@ -17,6 +17,7 @@ func Setup(
 	progressHandler *handler.ProgressHandler,
 	noteHandler *handler.NoteHandler,
 	bookmarkHandler *handler.BookmarkHandler,
+	streamHandler *handler.StreamHandler,
 	corsOrigin string,
 ) {
 	// Global middleware
@@ -42,15 +43,25 @@ func Setup(
 			protected.GET("/accounts", accountHandler.ListAccounts)
 			protected.DELETE("/accounts/:id", accountHandler.DeleteAccount)
 
-			// Courses / Sections / Lessons
-			protected.GET("/courses", courseHandler.GetCourses)
+			// Courses CRUD
+			protected.GET("/courses", courseHandler.ListCourses)
+			protected.POST("/courses", courseHandler.CreateCourse)
+			protected.PUT("/courses/:id", courseHandler.UpdateCourse)
+			protected.DELETE("/courses/:id", courseHandler.DeleteCourse)
+
+			// Course content (sections/lessons from Drive)
 			protected.GET("/courses/:id/sections", courseHandler.GetSections)
 			protected.GET("/courses/:id/sections/:sectionId/lessons", courseHandler.GetLessons)
+			protected.GET("/courses/:id/stats", courseHandler.GetCourseStats)
 			protected.GET("/lessons/:id/embed", courseHandler.GetEmbedURL)
+
+			// Video streaming
+			protected.GET("/stream/:fileId", streamHandler.Stream)
 
 			// Progress
 			protected.GET("/progress/:lessonId", progressHandler.GetProgress)
 			protected.PUT("/progress/:lessonId", progressHandler.UpdateProgress)
+			protected.POST("/progress/batch", progressHandler.GetBatchProgress)
 
 			// Notes
 			protected.GET("/notes", noteHandler.ListNotes)

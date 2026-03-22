@@ -130,6 +130,58 @@ func (r *Postgres) DeleteAccount(userID, accountID string) error {
 	return nil
 }
 
+// ---------- Courses ----------
+
+// CreateCourse inserts a new course.
+func (r *Postgres) CreateCourse(course *domain.Course) error {
+	if err := r.db.Create(course).Error; err != nil {
+		return fmt.Errorf("create course for user %q: %w", course.UserID, err)
+	}
+	return nil
+}
+
+// FindCoursesByUserID returns all courses for a user.
+func (r *Postgres) FindCoursesByUserID(userID string) ([]domain.Course, error) {
+	var courses []domain.Course
+	if err := r.db.Where("user_id = ?", userID).Order("created_at").Find(&courses).Error; err != nil {
+		return nil, fmt.Errorf("find courses for user %q: %w", userID, err)
+	}
+	return courses, nil
+}
+
+// FindCourseByID returns a single course, scoped to a user.
+func (r *Postgres) FindCourseByID(userID, courseID string) (*domain.Course, error) {
+	var c domain.Course
+	if err := r.db.Where("id = ? AND user_id = ?", courseID, userID).First(&c).Error; err != nil {
+		return nil, fmt.Errorf("find course %q for user %q: %w", courseID, userID, err)
+	}
+	return &c, nil
+}
+
+// UpdateCourse updates a course's mutable fields.
+func (r *Postgres) UpdateCourse(userID, courseID, name, description string) (*domain.Course, error) {
+	var c domain.Course
+	if err := r.db.Where("id = ? AND user_id = ?", courseID, userID).First(&c).Error; err != nil {
+		return nil, fmt.Errorf("find course %q for update: %w", courseID, err)
+	}
+	if err := r.db.Model(&c).Updates(map[string]interface{}{
+		"name":        name,
+		"description": description,
+	}).Error; err != nil {
+		return nil, fmt.Errorf("update course %q: %w", courseID, err)
+	}
+	return &c, nil
+}
+
+// DeleteCourse removes a course.
+func (r *Postgres) DeleteCourse(userID, courseID string) error {
+	result := r.db.Where("id = ? AND user_id = ?", courseID, userID).Delete(&domain.Course{})
+	if result.Error != nil {
+		return fmt.Errorf("delete course %q for user %q: %w", courseID, userID, result.Error)
+	}
+	return nil
+}
+
 // ---------- Progress ----------
 
 // GetProgress returns progress for a specific lesson.
@@ -168,6 +220,30 @@ func (r *Postgres) UpsertProgress(userID, accountID, driveFileID string, positio
 	}
 
 	return &p, nil
+}
+
+// GetBatchProgress returns completion status for multiple lessons at once.
+func (r *Postgres) GetBatchProgress(userID string, fileIDs []string) (map[string]bool, error) {
+	var results []domain.Progress
+	if err := r.db.Where("user_id = ? AND drive_file_id IN ? AND completed = true", userID, fileIDs).Find(&results).Error; err != nil {
+		return nil, fmt.Errorf("batch progress for user %q: %w", userID, err)
+	}
+	m := make(map[string]bool, len(results))
+	for _, p := range results {
+		m[p.DriveFileID] = true
+	}
+	return m, nil
+}
+
+// CountCompletedLessons counts how many of the given file IDs are completed.
+func (r *Postgres) CountCompletedLessons(userID string, fileIDs []string) (int, error) {
+	var count int64
+	if err := r.db.Model(&domain.Progress{}).
+		Where("user_id = ? AND drive_file_id IN ? AND completed = true", userID, fileIDs).
+		Count(&count).Error; err != nil {
+		return 0, fmt.Errorf("count completed for user %q: %w", userID, err)
+	}
+	return int(count), nil
 }
 
 // ---------- Notes ----------

@@ -45,6 +45,7 @@ func main() {
 	if err := db.AutoMigrate(
 		&domain.User{},
 		&domain.GoogleAccount{},
+		&domain.Course{},
 		&domain.Progress{},
 		&domain.Note{},
 		&domain.Bookmark{},
@@ -76,10 +77,11 @@ func main() {
 	progressHandler := handler.NewProgressHandler(repo)
 	noteHandler := handler.NewNoteHandler(repo)
 	bookmarkHandler := handler.NewBookmarkHandler(repo)
+	streamHandler := handler.NewStreamHandler(repo)
 
 	// ---------- Router ----------
 	r := gin.Default()
-	router.Setup(r, authSvc, authHandler, courseHandler, accountHandler, progressHandler, noteHandler, bookmarkHandler, cfg.CORSOrigin)
+	router.Setup(r, authSvc, authHandler, courseHandler, accountHandler, progressHandler, noteHandler, bookmarkHandler, streamHandler, cfg.CORSOrigin)
 
 	// ---------- Start ----------
 	addr := fmt.Sprintf(":%s", cfg.Port)

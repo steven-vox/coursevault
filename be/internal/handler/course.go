@@ -4,11 +4,12 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stevenvo/coursevault/be/internal/domain"
 	"github.com/stevenvo/coursevault/be/internal/repository"
 	"github.com/stevenvo/coursevault/be/internal/service"
 )
 
-// CourseHandler handles course/section/lesson endpoints.
+// CourseHandler handles course CRUD and Drive browsing endpoints.
 type CourseHandler struct {
 	drive *service.Drive
 	repo  *repository.Postgres
@@ -19,49 +20,135 @@ func NewCourseHandler(drive *service.Drive, repo *repository.Postgres) *CourseHa
 	return &CourseHandler{drive: drive, repo: repo}
 }
 
-// GetCourses lists top-level folders from a Google account's Drive.
-// GET /api/courses?account_id=...
-func (h *CourseHandler) GetCourses(c *gin.Context) {
+// ListCourses returns all saved courses for the authenticated user.
+// GET /api/courses
+func (h *CourseHandler) ListCourses(c *gin.Context) {
 	userID := c.GetString("userID")
-	accountID := c.Query("account_id")
-	if accountID == "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "account_id is required"})
-		return
-	}
-
-	account, err := h.repo.FindAccountByID(userID, accountID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, ErrorResponse{Error: "account not found"})
-		return
-	}
-
-	courses, err := h.drive.ListCourses(c.Request.Context(), account.AccessToken, accountID)
+	courses, err := h.repo.FindCoursesByUserID(userID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to list courses"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"courses": courses})
+	// Build response with account emails
+	resp := make([]CourseResponse, len(courses))
+	for i, co := range courses {
+		resp[i] = CourseResponse{
+			ID:            co.ID,
+			AccountID:     co.AccountID,
+			DriveFolderID: co.DriveFolderID,
+			Name:          co.Name,
+			Description:   co.Description,
+			CreatedAt:     co.CreatedAt,
+		}
+		// Fetch account email for display
+		if acct, err := h.repo.FindAccountByID(userID, co.AccountID); err == nil {
+			resp[i].AccountEmail = acct.Email
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"courses": resp})
 }
 
-// GetSections lists subfolders inside a course folder.
-// GET /api/courses/:id/sections?account_id=...
-func (h *CourseHandler) GetSections(c *gin.Context) {
+// CreateCourse adds a new course linked to a Drive folder and Google account.
+// POST /api/courses
+func (h *CourseHandler) CreateCourse(c *gin.Context) {
 	userID := c.GetString("userID")
-	courseID := c.Param("id")
-	accountID := c.Query("account_id")
-	if accountID == "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "account_id is required"})
+	var req CreateCourseRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "invalid request: " + err.Error()})
 		return
 	}
 
-	account, err := h.repo.FindAccountByID(userID, accountID)
+	// Verify account belongs to user
+	account, err := h.repo.FindAccountByID(userID, req.AccountID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, ErrorResponse{Error: "account not found"})
 		return
 	}
 
-	sections, err := h.drive.ListSections(c.Request.Context(), account.AccessToken, accountID, courseID)
+	course := domain.Course{
+		UserID:        userID,
+		AccountID:     req.AccountID,
+		DriveFolderID: req.DriveFolderID,
+		Name:          req.Name,
+		Description:   req.Description,
+	}
+	if err := h.repo.CreateCourse(&course); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to create course"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, CourseResponse{
+		ID:            course.ID,
+		AccountID:     course.AccountID,
+		AccountEmail:  account.Email,
+		DriveFolderID: course.DriveFolderID,
+		Name:          course.Name,
+		Description:   course.Description,
+		CreatedAt:     course.CreatedAt,
+	})
+}
+
+// UpdateCourse updates a course's name and description.
+// PUT /api/courses/:id
+func (h *CourseHandler) UpdateCourse(c *gin.Context) {
+	userID := c.GetString("userID")
+	courseID := c.Param("id")
+	var req UpdateCourseRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "invalid request: " + err.Error()})
+		return
+	}
+
+	course, err := h.repo.UpdateCourse(userID, courseID, req.Name, req.Description)
+	if err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "course not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, CourseResponse{
+		ID:            course.ID,
+		AccountID:     course.AccountID,
+		DriveFolderID: course.DriveFolderID,
+		Name:          course.Name,
+		Description:   course.Description,
+		CreatedAt:     course.CreatedAt,
+	})
+}
+
+// DeleteCourse removes a course.
+// DELETE /api/courses/:id
+func (h *CourseHandler) DeleteCourse(c *gin.Context) {
+	userID := c.GetString("userID")
+	courseID := c.Param("id")
+	if err := h.repo.DeleteCourse(userID, courseID); err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "course not found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "course deleted"})
+}
+
+// GetSections lists subfolders inside a course's Drive folder.
+// Uses the course's linked Google account automatically.
+// GET /api/courses/:id/sections
+func (h *CourseHandler) GetSections(c *gin.Context) {
+	userID := c.GetString("userID")
+	courseID := c.Param("id")
+
+	course, err := h.repo.FindCourseByID(userID, courseID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "course not found"})
+		return
+	}
+
+	account, err := h.repo.FindAccountByID(userID, course.AccountID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "account not found"})
+		return
+	}
+
+	sections, err := h.drive.ListSections(c.Request.Context(), account.AccessToken, course.AccountID, course.DriveFolderID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to list sections"})
 		return
@@ -71,29 +158,32 @@ func (h *CourseHandler) GetSections(c *gin.Context) {
 }
 
 // GetLessons lists video files inside a section folder.
-// GET /api/courses/:id/sections/:sectionId/lessons?account_id=...
+// Uses the course's linked Google account automatically.
+// GET /api/courses/:id/sections/:sectionId/lessons
 func (h *CourseHandler) GetLessons(c *gin.Context) {
 	userID := c.GetString("userID")
+	courseID := c.Param("id")
 	sectionID := c.Param("sectionId")
-	accountID := c.Query("account_id")
-	if accountID == "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "account_id is required"})
+
+	course, err := h.repo.FindCourseByID(userID, courseID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "course not found"})
 		return
 	}
 
-	account, err := h.repo.FindAccountByID(userID, accountID)
+	account, err := h.repo.FindAccountByID(userID, course.AccountID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, ErrorResponse{Error: "account not found"})
 		return
 	}
 
-	lessons, err := h.drive.ListLessons(c.Request.Context(), account.AccessToken, accountID, sectionID)
+	lessons, err := h.drive.ListLessons(c.Request.Context(), account.AccessToken, course.AccountID, sectionID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to list lessons"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"lessons": lessons})
+	c.JSON(http.StatusOK, gin.H{"lessons": lessons, "account_id": course.AccountID})
 }
 
 // GetEmbedURL returns the embed URL for a lesson.
@@ -103,50 +193,59 @@ func (h *CourseHandler) GetEmbedURL(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"embed_url": service.EmbedURL(fileID)})
 }
 
-// ---------- Accounts ----------
-
-// AccountHandler handles Google account management endpoints.
-type AccountHandler struct {
-	repo *repository.Postgres
-}
-
-// NewAccountHandler creates a new AccountHandler.
-func NewAccountHandler(repo *repository.Postgres) *AccountHandler {
-	return &AccountHandler{repo: repo}
-}
-
-// ListAccounts returns all linked Google accounts for the authenticated user.
-// GET /api/accounts
-func (h *AccountHandler) ListAccounts(c *gin.Context) {
+// GetCourseStats returns completion stats for a course.
+// GET /api/courses/:id/stats
+func (h *CourseHandler) GetCourseStats(c *gin.Context) {
 	userID := c.GetString("userID")
-	accounts, err := h.repo.FindAccountsByUserID(userID)
+	courseID := c.Param("id")
+
+	course, err := h.repo.FindCourseByID(userID, courseID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to list accounts"})
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "course not found"})
 		return
 	}
 
-	// Map domain accounts to DTOs (hide tokens)
-	resp := make([]AccountResponse, len(accounts))
-	for i, a := range accounts {
-		resp[i] = AccountResponse{
-			ID:        a.ID,
-			GoogleID:  a.GoogleID,
-			Email:     a.Email,
-			CreatedAt: a.CreatedAt,
+	account, err := h.repo.FindAccountByID(userID, course.AccountID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{Error: "account not found"})
+		return
+	}
+
+	ctx := c.Request.Context()
+
+	// Get all sections
+	sections, err := h.drive.ListSections(ctx, account.AccessToken, course.AccountID, course.DriveFolderID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to list sections"})
+		return
+	}
+
+	// Collect all lesson IDs across all sections
+	var allFileIDs []string
+	for _, s := range sections {
+		lessons, err := h.drive.ListLessons(ctx, account.AccessToken, course.AccountID, s.ID)
+		if err != nil {
+			continue
+		}
+		for _, l := range lessons {
+			allFileIDs = append(allFileIDs, l.ID)
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"accounts": resp})
-}
-
-// DeleteAccount unlinks a Google account.
-// DELETE /api/accounts/:id
-func (h *AccountHandler) DeleteAccount(c *gin.Context) {
-	userID := c.GetString("userID")
-	accountID := c.Param("id")
-	if err := h.repo.DeleteAccount(userID, accountID); err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "failed to delete account"})
-		return
+	total := len(allFileIDs)
+	completed := 0
+	if total > 0 {
+		completed, _ = h.repo.CountCompletedLessons(userID, allFileIDs)
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "account unlinked"})
+
+	percent := 0
+	if total > 0 {
+		percent = (completed * 100) / total
+	}
+
+	c.JSON(http.StatusOK, CourseStatsResponse{
+		Total:     total,
+		Completed: completed,
+		Percent:   percent,
+	})
 }
