@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: coursevault
       POSTGRES_PASSWORD: coursevault
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -45,13 +45,16 @@ services:
       redis:
         condition: service_healthy
 
-  # ---------- Frontend (nginx) ----------
+  # ---------- Frontend (Vite + React → nginx) ----------
   fe:
-    image: nginx:alpine
+    build:
+      context: ./fe
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: "http://localhost:8080/api"
+        VITE_GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID}"
     ports:
       - "3000:80"
-    volumes:
-      - ./fe:/usr/share/nginx/html:ro
     depends_on:
       - api
 
